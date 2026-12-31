@@ -742,8 +742,10 @@ static DBusHandlerResult interfaces_removed_cb(DBusConnection *c, DBusMessage *m
 {
     struct bt_device *d;
     struct bt_transport *t;
-    DBusMessageIter iter;
-    const char *path;
+    DBusMessageIter iter, interfaces;
+    const char *path, *interface;
+    gboolean device_removed = FALSE;
+    gboolean transport_removed = FALSE;
 
     (void) c;
     (void) data;
@@ -759,16 +761,32 @@ static DBusHandlerResult interfaces_removed_cb(DBusConnection *c, DBusMessage *m
     BT_ASSERT_ITER(&iter, DBUS_TYPE_OBJECT_PATH);
     dbus_message_iter_get_basic(&iter, &path);
 
+    dbus_message_iter_next(&iter);
+    BT_ASSERT_ITER(&iter, DBUS_TYPE_ARRAY);
+    dbus_message_iter_recurse(&iter, &interfaces);
+
+    /* A path can survive the removal of one of its interfaces. */
+    while (dbus_message_iter_get_arg_type(&interfaces) == DBUS_TYPE_STRING) {
+        dbus_message_iter_get_basic(&interfaces, &interface);
+
+        if (strcmp(interface, BLUEZ_DEVICE_INTERFACE) == 0)
+            device_removed = TRUE;
+        else if (strcmp(interface, BLUEZ_MEDIA_TRANSPORT_INTERFACE) == 0)
+            transport_removed = TRUE;
+
+        dbus_message_iter_next(&interfaces);
+    }
+
     BT_TRACE("Remove path %s", path);
 
-    if ((t = g_hash_table_lookup(bt_transports, path))) {
+    if (transport_removed && (t = g_hash_table_lookup(bt_transports, path))) {
         BT_DEBUG("Remove transport %s", t->path);
         g_hash_table_steal(bt_transports, t->path);
         bt_state_changed(t->device, t->device->state > BT_STATE_DISCONNECTED ? BT_STATE_CONNECTED
                                                                              : BT_STATE_DISCONNECTED);
         bt_transport_free(t);
     }
-    else if ((d = g_hash_table_lookup(bt_devices, path))) {
+    else if (device_removed && (d = g_hash_table_lookup(bt_devices, path))) {
         BT_DEBUG("Remove device %s", d->path);
         g_hash_table_steal(bt_devices, d->path);
         bt_state_changed(d, BT_STATE_DISCONNECTED);
